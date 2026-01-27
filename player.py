@@ -5,16 +5,14 @@ from typing import List, Optional, Tuple
 import chess
 import chess.syzygy
 from base_ai import BaseAI, Color, Move
-from engine.psqt import evaluate_board, get_piece_value_mg, get_phase
-from engine.transposition import TranspositionTable, EXACT, LOWER_BOUND, UPPER_BOUND
-from engine.opening_book import OpeningBook
+from engine1.psqt import evaluate_board, get_piece_value_mg, get_phase
+from engine1.opening_book import OpeningBook
 
 
 class Player(BaseAI):
     def __init__(self, color: Color, max_depth: int = 4):
         super().__init__(color, max_depth)
         self.max_depth = max_depth
-        self.tt = TranspositionTable()
         self.opening_book = OpeningBook("Cerebellum3Merge.bin")
         self.start_time = 0.0
         self.time_limit = 0.0
@@ -42,7 +40,6 @@ class Player(BaseAI):
         if book_move:
             for move in valid_moves:
                 if move.from_pos == book_move.from_pos and move.to_pos == book_move.to_pos:
-                    print(f"Using opening book move: {move}")
                     return move
         
         if len(valid_moves) == 1:
@@ -57,7 +54,7 @@ class Player(BaseAI):
             alpha = float('-inf')
             beta = float('inf')
             
-            ordered_moves = self._order_moves(board_state, valid_moves, None, depth)
+            ordered_moves = self._order_moves(board_state, valid_moves, depth)
             
             for move in ordered_moves:
                 if self._time_up():
@@ -91,13 +88,7 @@ class Player(BaseAI):
         if self._time_up():
             return self.evaluate(board_state) if is_maximizing else -self.evaluate(board_state)
         
-        alpha_orig = alpha
-        
         current_color = self.color if is_maximizing else self._opponent_color()
-        
-        tt_score, tt_move = self.tt.lookup(board_state, depth, alpha, beta)
-        if tt_score is not None:
-            return tt_score
         
         in_check = self._is_in_check(board_state, current_color)
         
@@ -131,10 +122,9 @@ class Player(BaseAI):
                 if null_score >= beta:
                     return beta
         
-        ordered_moves = self._order_moves(board_state, moves, tt_move, depth)
+        ordered_moves = self._order_moves(board_state, moves, depth)
         
         best_score = float('-inf')
-        best_move = ordered_moves[0] if ordered_moves else None
         
         for move in ordered_moves:
             if self._time_up():
@@ -157,16 +147,7 @@ class Player(BaseAI):
             if alpha >= beta:
                 self._store_killer(move, depth, board_state)
                 break
-        
-        if best_score <= alpha_orig:
-            flag = UPPER_BOUND
-        elif best_score >= beta:
-            flag = LOWER_BOUND
-        else:
-            flag = EXACT
-        
-        self.tt.store(board_state, depth, best_score, best_move, flag)
-        
+
         return best_score
     
     def _is_endgame(self, board_state: List[List[str]]) -> bool:
@@ -256,80 +237,71 @@ class Player(BaseAI):
         
         return 0
     
-    def _order_moves(self, board_state: List[List[str]], moves: List[Move], 
-                     tt_move: Optional[Move] = None, depth: int = 0) -> List[Move]:
+    def _order_moves(self, board_state: List[List[str]], moves: List[Move], depth: int = 0) -> List[Move]:
         scored_moves = []
         piece_count = self._count_pieces(board_state)
         is_opening = piece_count >= 24
         
         for move in moves:
             score = 0
+            from_r, from_c = move.from_pos
+            to_r, to_c = move.to_pos
             
-            if tt_move and move.from_pos == tt_move.from_pos and move.to_pos == tt_move.to_pos:
-                score = 2000000
+            moving_piece = board_state[from_r][from_c]
+            target_piece = board_state[to_r][to_c]
+            
+            if target_piece != '.' and target_piece != ' ':
+                victim_value = get_piece_value_mg(target_piece)
+                attacker_value = get_piece_value_mg(moving_piece)
+                score = 10000 + victim_value - attacker_value // 100
             else:
-                from_r, from_c = move.from_pos
-                to_r, to_c = move.to_pos
-                
-                moving_piece = board_state[from_r][from_c]
-                target_piece = board_state[to_r][to_c]
-                piece_type = moving_piece.upper()
-                
-                if target_piece != '.' and target_piece != ' ':
-                    victim_value = get_piece_value_mg(target_piece)
-                    attacker_value = get_piece_value_mg(moving_piece)
-                    score = 10000 + victim_value - attacker_value // 100
-                else:
-                    killer_bonus = self._is_killer(move, depth)
-                    if killer_bonus == 2:
-                        score = 9000
-                    elif killer_bonus == 1:
-                        score = 8000
-                    
-                    # Heuristics adapted from player1
-                    if piece_type == 'P':
-                        if move.promotion:
-                            score += 9500
-                        elif (self.color == Color.WHITE and to_r <= 1) or \
-                             (self.color == Color.BLACK and to_r >= 6):
-                            score += 500
-                        
-                        if is_opening:
-                            score -= 300
-                    
-                    elif piece_type == 'N':
-                        if is_opening:
-                            if (self.color == Color.WHITE and from_r == 7) or \
-                               (self.color == Color.BLACK and from_r == 0):
-                                score += 400
-                            if 2 <= to_r <= 5 and 2 <= to_c <= 5:
-                                score += 200
-                                
-                    elif piece_type == 'B':
-                        if is_opening:
-                            if (self.color == Color.WHITE and from_r == 7) or \
-                               (self.color == Color.BLACK and from_r == 0):
-                                score += 350
-                            if 2 <= to_r <= 5 and 2 <= to_c <= 5:
-                                score += 150
-                                
-                    elif piece_type == 'R':
-                        if is_opening:
-                            if (self.color == Color.WHITE and from_r == 7) or \
-                               (self.color == Color.BLACK and from_r == 0):
-                                score += 250
-                                
-                    elif piece_type == 'K':
-                        if is_opening and abs(to_c - from_c) == 2:
-                            score += 600
-                    
-                    if 2 <= to_r <= 5 and 2 <= to_c <= 5:
-                        if piece_type != 'P':
-                            score += 100
-                        else:
-                            score += 30
+                killer_bonus = self._is_killer(move, depth)
+                if killer_bonus == 2:
+                    score = 9000
+                elif killer_bonus == 1:
+                    score = 8000
             
-                scored_moves.append((score, random.random(), move))
+            piece_type = moving_piece.upper()
+            
+            if piece_type == 'P':
+                if move.promotion:
+                    score += 9500
+                elif (self.color == Color.WHITE and to_r <= 1) or \
+                        (self.color == Color.BLACK and to_r >= 6):
+                    score += 200
+                if is_opening:
+                    score -= 300
+            elif piece_type == 'N':
+                if is_opening:
+                    if (self.color == Color.WHITE and from_r == 7) or \
+                       (self.color == Color.BLACK and from_r == 0):
+                        score += 400
+                    if 2 <= to_r <= 5 and 2 <= to_c <= 5:
+                        score += 200
+            elif piece_type == 'B':
+                if is_opening:
+                    if (self.color == Color.WHITE and from_r == 7) or \
+                       (self.color == Color.BLACK and from_r == 0):
+                        score += 350
+                    if 2 <= to_r <= 5 and 2 <= to_c <= 5:
+                        score += 150
+            elif piece_type == 'R':
+                if is_opening:
+                    if (self.color == Color.WHITE and from_r == 7) or \
+                       (self.color == Color.BLACK and from_r == 0):
+                        score += 250
+            elif piece_type == 'K':
+                if is_opening:
+                    if abs(to_c - from_c) == 2:
+                        score += 600
+            
+            if 2 <= to_r <= 5 and 2 <= to_c <= 5:
+                if piece_type != 'P':
+                    score += 100
+                else:
+                    score += 30
+            
+            scored_moves.append((score, random.random(), move))
         
         scored_moves.sort(key=lambda x: (-x[0], x[1]))
         return [m[2] for m in scored_moves]

@@ -587,26 +587,13 @@ def evaluate_king_safety(board_state: List[List[str]]) -> tuple:
 
 
 def evaluate_board(board_state: List[List[str]], color: Color) -> float:
-    # Single pass evaluation for performance
-    mg_white, mg_black = 0, 0
-    eg_white, eg_black = 0, 0
-    phase = TOTAL_PHASE
+    phase = get_phase(board_state)
     
-    # Piece tracking
-    white_pawns_files = [0] * 8
-    black_pawns_files = [0] * 8
-    white_pawns_ranks = [-1] * 8 # Max rank (closest to promotion)
-    black_pawns_ranks = [8] * 8  # Min rank (closest to promotion)
+    mg_white = 0
+    mg_black = 0
+    eg_white = 0
+    eg_black = 0
     
-    white_rooks = []
-    black_rooks = []
-    white_bishops_count = 0
-    black_bishops_count = 0
-    
-    white_king_pos = None
-    black_king_pos = None
-    
-    # Single loop over the board
     for row in range(8):
         for col in range(8):
             piece = board_state[row][col]
@@ -614,195 +601,59 @@ def evaluate_board(board_state: List[List[str]], color: Color) -> float:
                 continue
             
             is_white = piece.isupper()
-            ptype = piece.upper()
+            sq_idx = get_square_index(row, col, is_white)
             
-            # Update Phase
-            if ptype != 'P':
-                phase -= PHASE_VALUES.get(ptype, 0)
-            
-            # PSQT Index
-            if is_white:
-                sq_idx = row * 8 + col
-            else:
-                sq_idx = (7 - row) * 8 + col
-            
-            # Material + PSQT
-            mg_val = MG_PIECE_VALUES.get(ptype, 0) + MG_TABLES[ptype][sq_idx]
-            eg_val = EG_PIECE_VALUES.get(ptype, 0) + EG_TABLES[ptype][sq_idx]
+            mg_value = MG_PIECE_VALUES.get(piece, 0) + MG_TABLES[piece][sq_idx]
+            eg_value = EG_PIECE_VALUES.get(piece, 0) + EG_TABLES[piece][sq_idx]
             
             if is_white:
-                mg_white += mg_val
-                eg_white += eg_val
-                
-                if ptype == 'P':
-                    white_pawns_files[col] += 1
-                    white_pawns_ranks[col] = row # capture the row (0 is top)
-                elif ptype == 'R':
-                    white_rooks.append((row, col))
-                    if row == 1: # 7th rank for white
-                        mg_white += ROOK_ON_SEVENTH_BONUS
-                        eg_white += ROOK_ON_SEVENTH_BONUS
-                elif ptype == 'B':
-                    white_bishops_count += 1
-                elif ptype == 'K':
-                    white_king_pos = (row, col)
+                mg_white += mg_value
+                eg_white += eg_value
             else:
-                mg_black += mg_val
-                eg_black += eg_val
-                
-                if ptype == 'P':
-                    black_pawns_files[col] += 1
-                    black_pawns_ranks[col] = row
-                elif ptype == 'R':
-                    black_rooks.append((row, col))
-                    if row == 6: # 7th rank for black
-                        mg_black += ROOK_ON_SEVENTH_BONUS
-                        eg_black += ROOK_ON_SEVENTH_BONUS
-                elif ptype == 'B':
-                    black_bishops_count += 1
-                elif ptype == 'K':
-                    black_king_pos = (row, col)
-
-    phase = (phase * 256 + (TOTAL_PHASE / 2)) / TOTAL_PHASE
+                mg_black += mg_value
+                eg_black += eg_value
     
-    # --- Pawn Structure ---
-    # Doubled Pawns
-    for c in range(8):
-        if white_pawns_files[c] > 1:
-            pen = DOUBLED_PAWN_PENALTY * (white_pawns_files[c] - 1)
-            mg_white += pen
-            eg_white += pen
-        if black_pawns_files[c] > 1:
-            pen = DOUBLED_PAWN_PENALTY * (black_pawns_files[c] - 1)
-            mg_black += pen
-            eg_black += pen
-            
-    # Isolated Pawns
-    for c in range(8):
-        if white_pawns_files[c] > 0:
-            is_iso = True
-            if c > 0 and white_pawns_files[c-1] > 0: is_iso = False
-            if c < 7 and white_pawns_files[c+1] > 0: is_iso = False
-            if is_iso:
-                mg_white += ISOLATED_PAWN_PENALTY * white_pawns_files[c]
-                eg_white += ISOLATED_PAWN_PENALTY * white_pawns_files[c]
-        
-        if black_pawns_files[c] > 0:
-            is_iso = True
-            if c > 0 and black_pawns_files[c-1] > 0: is_iso = False
-            if c < 7 and black_pawns_files[c+1] > 0: is_iso = False
-            if is_iso:
-                mg_black += ISOLATED_PAWN_PENALTY * black_pawns_files[c]
-                eg_black += ISOLATED_PAWN_PENALTY * black_pawns_files[c]
-
-    # Passed Pawns (Simplified but fast)
-    for c in range(8):
-        if white_pawns_files[c] > 0:
-            # Check if passed
-            r = white_pawns_ranks[c]
-            # Must be no black pawns in c-1, c, c+1 ahead of r
-            is_passed = True
-            for check_c in [c-1, c, c+1]:
-                if 0 <= check_c < 8:
-                    # Black pawns are ahead if their rank is < r (since 0 is top)
-                    # No, wait. 0 is top. White moves UP (towards 0).
-                    # So ahead means rank < r.
-                    # Black pawns are at black_pawns_ranks[check_c].
-                    # We need to check if there are any black pawns in the file
-                    # And if so, if they are "ahead".
-                    # Actually standard passed pawn definition: no enemy pawns in front on same or adjacent files.
-                    if black_pawns_files[check_c] > 0:
-                         # For white moving up (decreasing index), enemy must not be "above" (smaller index)
-                         # But wait, black pawns move down.
-                         # Any black pawn on the file blocks?
-                         # A passed pawn has no opposing pawns to prevent it from promoting.
-                         # So no enemy pawns on the file or adjacent files *in front*.
-                         # For white at row `r`, "in front" is `0` to `r-1`.
-                         pass
-            
-            # Since full passed pawn logic is complex to inline without errors, 
-            # we rely on the helpers for specific complex features if needed,
-            # OR we implement the simplified version. 
-            # Given user constraints, let's use the explicit logic but faster.
-            pass
+    white_passed, black_passed = evaluate_passed_pawns(board_state)
+    eg_white += white_passed
+    eg_black += black_passed
     
-    # Re-using the detailed passed pawn logic is O(1) if we just iterate files? 
-    # No, passed pawn depends on specific pawn positions. 
-    # To keep it robust without rewriting everything, we can call the helper 
-    # ONLY if we know we have pawns?
-    # No, that defeats the purpose.
-    # We will compute passed pawns using the gathered data which is tricky.
-    # Let's fallback to calling the optimized helper ONLY on the pawn locations we found?
-    # No, simpler: Just execute `evaluate_passed_pawns` as before, BUT
-    # we can optimize `evaluate_passed_pawns` to not scan the whole board?
-    # Actually, for reliability, let's keep the calls to `evaluate_passed_pawns` etc
-    # BUT realize `evaluate_passed_pawns` iterates 64 squares.
-    # We can skip that call and implement it inline?
+    white_doubled, black_doubled = evaluate_doubled_pawns(board_state)
+    mg_white += white_doubled
+    mg_black += black_doubled
+    eg_white += white_doubled
+    eg_black += black_doubled
     
-    # Inline Passed Pawns (Approximate/Fast)
-    # White Passed: No black pawns in c-1, c, c+1 with rank < r
-    white_passed_bonus, black_passed_bonus = 0, 0
+    white_isolated, black_isolated = evaluate_isolated_pawns(board_state)
+    mg_white += white_isolated
+    mg_black += black_isolated
+    eg_white += white_isolated
+    eg_black += black_isolated
     
-    # Iterate columns again? No, we need specific piece locations.
-    # Let's iterate the board for pawns again? No.
-    # We can reconstruct passed pawns from the grid if we just do logical checks.
-    # Actually, let's stick to the previous implementation for passed pawns 
-    # by calling the helper, but we already saved time on the main loop.
-    # Optimization: Only call complex ones.
+    white_bishop_pair, black_bishop_pair = evaluate_bishop_pair(board_state)
+    mg_white += white_bishop_pair
+    mg_black += black_bishop_pair
+    eg_white += white_bishop_pair
+    eg_black += black_bishop_pair
     
-    # Bishop Pair
-    if white_bishops_count >= 2:
-        mg_white += BISHOP_PAIR_BONUS
-        eg_white += BISHOP_PAIR_BONUS
-    if black_bishops_count >= 2:
-        mg_black += BISHOP_PAIR_BONUS
-        eg_black += BISHOP_PAIR_BONUS
-        
-    # Rooks (Open Files)
-    for r, c in white_rooks:
-        # Check files
-        if white_pawns_files[c] == 0:
-            if black_pawns_files[c] == 0:
-                mg_white += ROOK_ON_OPEN_FILE_BONUS
-                eg_white += ROOK_ON_OPEN_FILE_BONUS
-            else:
-                mg_white += ROOK_ON_SEMI_OPEN_FILE_BONUS
-                eg_white += ROOK_ON_SEMI_OPEN_FILE_BONUS
-                
-    for r, c in black_rooks:
-        if black_pawns_files[c] == 0:
-            if white_pawns_files[c] == 0:
-                mg_black += ROOK_ON_OPEN_FILE_BONUS
-                eg_black += ROOK_ON_OPEN_FILE_BONUS
-            else:
-                mg_black += ROOK_ON_SEMI_OPEN_FILE_BONUS
-                eg_black += ROOK_ON_SEMI_OPEN_FILE_BONUS
-
-    # King Safety (Expensive, but necessary for complex play)
-    if white_king_pos:
-        # Call optimized king safety or existing? 
-        # Existing does 2-3 passes.
-        # Let's use existing for correctness but only if material is high enough?
-        # Or just live with it.
-        # To be safe, we will call the existing helper for now, as it's complex.
-        # But we remove `evaluate_open_files` inside it if possible? 
-        # `evaluate_king_safety` calls `evaluate_open_files_near_king`.
-        
-        # We can accept the cost for King Safety as it's critical.
-        w_safe, b_safe = evaluate_king_safety(board_state)
-        mg_white += w_safe
-        mg_black += b_safe
-
-    # Passed Pawns - Falling back to the helper for now to avoid incorrect inline logic
-    # but strictly speaking we should inline it.
-    w_passed, b_passed = evaluate_passed_pawns(board_state)
-    eg_white += w_passed
-    eg_black += b_passed
-
+    white_rooks, black_rooks = evaluate_rooks(board_state)
+    mg_white += white_rooks
+    mg_black += black_rooks
+    eg_white += white_rooks
+    eg_black += black_rooks
+    
+    white_king_safety, black_king_safety = evaluate_king_safety(board_state)
+    mg_white += white_king_safety
+    mg_black += black_king_safety
+    
     if color == Color.WHITE:
-        return ((mg_white - mg_black) * (256 - phase) + (eg_white - eg_black) * phase) / 256
+        mg_score = mg_white - mg_black
+        eg_score = eg_white - eg_black
     else:
-        return ((mg_black - mg_white) * (256 - phase) + (eg_black - eg_white) * phase) / 256
+        mg_score = mg_black - mg_white
+        eg_score = eg_black - eg_white
+    
+    evaluation = ((mg_score * (256 - phase)) + (eg_score * phase)) / 256
+    return evaluation
 
 
 def get_piece_value_mg(piece: str) -> int:

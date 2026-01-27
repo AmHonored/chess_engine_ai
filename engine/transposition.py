@@ -10,16 +10,15 @@ class TranspositionTable:
         self.table: Dict[str, Tuple[int, float, Optional[Move], int]] = {}
         self.max_size = max_size
     
-    def _board_to_key(self, board_state: List[List[str]]) -> tuple:
-        # Convert to tuple of tuples for hashing. 
-        # This is generally faster than string joining and is hashable.
-        return tuple(tuple(row) for row in board_state)
+    def _board_to_key(self, board_state: List[List[str]]) -> str:
+        return ''.join(''.join(row) for row in board_state)
     
     def store(self, board_state: List[List[str]], depth: int, score: float, 
               best_move: Optional[Move], flag: int):
-        # Check size less frequently or just clear half when full
         if len(self.table) >= self.max_size:
-            self.table.clear() # Clearing all is much faster than slicing keys
+            keys_to_remove = list(self.table.keys())[:len(self.table) // 4]
+            for key in keys_to_remove:
+                del self.table[key]
         
         key = self._board_to_key(board_state)
         existing = self.table.get(key)
