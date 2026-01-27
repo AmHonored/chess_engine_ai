@@ -4,7 +4,6 @@ import chess
 import chess.polyglot
 from base_ai import Move, Color
 
-
 class OpeningBook:
     def __init__(self, book_path):
         self.reader = None
@@ -16,9 +15,7 @@ class OpeningBook:
         if self.book_path:
             try:
                 self.reader = chess.polyglot.MemoryMappedReader(self.book_path)
-                print(f"Opening book loaded from: {self.book_path}")
             except Exception as e:
-                print(f"Failed to load opening book from: {self.book_path} - {e}")
                 self.reader = None
     
     def _board_to_chess(self, board_state: List[List[str]], color: Color) -> chess.Board:

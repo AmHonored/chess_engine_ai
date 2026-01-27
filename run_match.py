@@ -19,7 +19,7 @@ def main():
     
     # Load player1 (White)
     try:
-        player1 = Player1(Color.WHITE, max_depth=4)
+        player1 = Player2(Color.WHITE, max_depth=4)
         print("Loaded Player1 from player1.py (WHITE)")
     except Exception as e:
         print(f"\nERROR: Could not load player1.py")
@@ -29,7 +29,7 @@ def main():
     
     # Load player2 (Black)
     try:
-        player2 = Player2(Color.BLACK, max_depth=4)
+        player2 = Player1(Color.BLACK, max_depth=4)
         print(f"Loaded Player2 from player2.py (BLACK)")
     except Exception as e:
         print(f"\nERROR: Could not load player2.py")

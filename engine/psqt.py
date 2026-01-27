@@ -191,25 +191,18 @@ def get_phase(board_state: List[List[str]]) -> float:
     phase = (phase * 256 + (TOTAL_PHASE / 2)) / TOTAL_PHASE
     return phase
 
-# TODO: FIX LATER
+
 def get_square_index(row: int, col: int, is_white: bool) -> int:
-    # if is_white:
-    #     return (7 - row) * 8 + col
-    # else:
-    #     return row * 8 + col
     if is_white:
         return row * 8 + col
     else:
         return (7 - row) * 8 + col
 
-PASSED_PAWN_BONUS = [0, 10, 20, 40, 60, 100, 150, 0]
+
+PASSED_PAWN_BONUS = [0, 1, 2, 4, 6, 10, 15, 0]
 DOUBLED_PAWN_PENALTY = -15
 ISOLATED_PAWN_PENALTY = -20
-BISHOP_PAIR_BONUS = 45
-ROOK_ON_SEVENTH_BONUS = 30
-ROOK_ON_OPEN_FILE_BONUS = 20
 ROOK_ON_SEMI_OPEN_FILE_BONUS = 10
-CONNECTED_ROOKS_BONUS = 15
 
 
 def is_passed_pawn_white(board_state: List[List[str]], row: int, col: int) -> bool:
@@ -300,116 +293,6 @@ def evaluate_isolated_pawns(board_state: List[List[str]]) -> Tuple[int, int]:
     
     return white_penalty, black_penalty
 
-
-def evaluate_bishop_pair(board_state: List[List[str]]) -> Tuple[int, int]:
-    white_bishops = 0
-    black_bishops = 0
-    
-    for row in range(8):
-        for col in range(8):
-            piece = board_state[row][col]
-            if piece == 'B':
-                white_bishops += 1
-            elif piece == 'b':
-                black_bishops += 1
-    
-    white_bonus = BISHOP_PAIR_BONUS if white_bishops >= 2 else 0
-    black_bonus = BISHOP_PAIR_BONUS if black_bishops >= 2 else 0
-    
-    return white_bonus, black_bonus
-
-
-def evaluate_rooks(board_state: List[List[str]]) -> Tuple[int, int]:
-    white_bonus = 0
-    black_bonus = 0
-    
-    white_rook_positions = []
-    black_rook_positions = []
-    
-    for row in range(8):
-        for col in range(8):
-            piece = board_state[row][col]
-            if piece == 'R':
-                white_rook_positions.append((row, col))
-                if row == 1:
-                    white_bonus += ROOK_ON_SEVENTH_BONUS
-            elif piece == 'r':
-                black_rook_positions.append((row, col))
-                if row == 6:
-                    black_bonus += ROOK_ON_SEVENTH_BONUS
-    
-    for row, col in white_rook_positions:
-        has_white_pawn = False
-        has_black_pawn = False
-        for r in range(8):
-            if board_state[r][col] == 'P':
-                has_white_pawn = True
-            if board_state[r][col] == 'p':
-                has_black_pawn = True
-        
-        if not has_white_pawn and not has_black_pawn:
-            white_bonus += ROOK_ON_OPEN_FILE_BONUS
-        elif not has_white_pawn:
-            white_bonus += ROOK_ON_SEMI_OPEN_FILE_BONUS
-    
-    for row, col in black_rook_positions:
-        has_white_pawn = False
-        has_black_pawn = False
-        for r in range(8):
-            if board_state[r][col] == 'P':
-                has_white_pawn = True
-            if board_state[r][col] == 'p':
-                has_black_pawn = True
-        
-        if not has_white_pawn and not has_black_pawn:
-            black_bonus += ROOK_ON_OPEN_FILE_BONUS
-        elif not has_black_pawn:
-            black_bonus += ROOK_ON_SEMI_OPEN_FILE_BONUS
-    
-    if len(white_rook_positions) == 2:
-        r1, c1 = white_rook_positions[0]
-        r2, c2 = white_rook_positions[1]
-        if r1 == r2 or c1 == c2:
-            connected = True
-            if r1 == r2:
-                min_c, max_c = min(c1, c2), max(c1, c2)
-                for c in range(min_c + 1, max_c):
-                    if board_state[r1][c] != '.' and board_state[r1][c] != ' ':
-                        connected = False
-                        break
-            else:
-                min_r, max_r = min(r1, r2), max(r1, r2)
-                for r in range(min_r + 1, max_r):
-                    if board_state[r][c1] != '.' and board_state[r][c1] != ' ':
-                        connected = False
-                        break
-            if connected:
-                white_bonus += CONNECTED_ROOKS_BONUS
-    
-    if len(black_rook_positions) == 2:
-        r1, c1 = black_rook_positions[0]
-        r2, c2 = black_rook_positions[1]
-        if r1 == r2 or c1 == c2:
-            connected = True
-            if r1 == r2:
-                min_c, max_c = min(c1, c2), max(c1, c2)
-                for c in range(min_c + 1, max_c):
-                    if board_state[r1][c] != '.' and board_state[r1][c] != ' ':
-                        connected = False
-                        break
-            else:
-                min_r, max_r = min(r1, r2), max(r1, r2)
-                for r in range(min_r + 1, max_r):
-                    if board_state[r][c1] != '.' and board_state[r][c1] != ' ':
-                        connected = False
-                        break
-            if connected:
-                black_bonus += CONNECTED_ROOKS_BONUS
-    
-    return white_bonus, black_bonus
-
-
-PAWN_SHIELD_BONUS = [0, 10, 25, 10]
 OPEN_FILE_NEAR_KING_PENALTY = 20
 SEMI_OPEN_FILE_NEAR_KING_PENALTY = 10
 KING_ZONE_ATTACK_WEIGHTS = {'n': 2, 'b': 2, 'r': 3, 'q': 5}
@@ -422,34 +305,6 @@ def find_king(board_state: List[List[str]], is_white: bool) -> tuple:
             if board_state[row][col] == king:
                 return row, col
     return None, None
-
-
-def evaluate_pawn_shield(board_state: List[List[str]], king_row: int, king_col: int, is_white: bool) -> int:
-    bonus = 0
-    pawn = 'P' if is_white else 'p'
-    
-    if is_white:
-        if king_row >= 6:
-            shield_row = king_row - 1
-            for dc in [-1, 0, 1]:
-                col = king_col + dc
-                if 0 <= col < 8 and shield_row >= 0:
-                    if board_state[shield_row][col] == pawn:
-                        bonus += PAWN_SHIELD_BONUS[1]
-                    elif shield_row - 1 >= 0 and board_state[shield_row - 1][col] == pawn:
-                        bonus += PAWN_SHIELD_BONUS[2]
-    else:
-        if king_row <= 1:
-            shield_row = king_row + 1
-            for dc in [-1, 0, 1]:
-                col = king_col + dc
-                if 0 <= col < 8 and shield_row < 8:
-                    if board_state[shield_row][col] == pawn:
-                        bonus += PAWN_SHIELD_BONUS[1]
-                    elif shield_row + 1 < 8 and board_state[shield_row + 1][col] == pawn:
-                        bonus += PAWN_SHIELD_BONUS[2]
-    
-    return bonus
 
 
 def evaluate_open_files_near_king(board_state: List[List[str]], king_col: int, is_white: bool) -> int:
@@ -566,26 +421,6 @@ def evaluate_king_zone_attacks(board_state: List[List[str]], king_row: int, king
     return attack_value
 
 
-def evaluate_king_safety(board_state: List[List[str]]) -> tuple:
-    white_king_row, white_king_col = find_king(board_state, True)
-    black_king_row, black_king_col = find_king(board_state, False)
-    
-    white_safety = 0
-    black_safety = 0
-    
-    if white_king_row is not None:
-        white_safety += evaluate_pawn_shield(board_state, white_king_row, white_king_col, True)
-        white_safety -= evaluate_open_files_near_king(board_state, white_king_col, True)
-        white_safety -= evaluate_king_zone_attacks(board_state, white_king_row, white_king_col, True) * 5
-    
-    if black_king_row is not None:
-        black_safety += evaluate_pawn_shield(board_state, black_king_row, black_king_col, False)
-        black_safety -= evaluate_open_files_near_king(board_state, black_king_col, False)
-        black_safety -= evaluate_king_zone_attacks(board_state, black_king_row, black_king_col, False) * 5
-    
-    return white_safety, black_safety
-
-
 def evaluate_board(board_state: List[List[str]], color: Color) -> float:
     phase = get_phase(board_state)
     
@@ -629,21 +464,17 @@ def evaluate_board(board_state: List[List[str]], color: Color) -> float:
     eg_white += white_isolated
     eg_black += black_isolated
     
-    white_bishop_pair, black_bishop_pair = evaluate_bishop_pair(board_state)
-    mg_white += white_bishop_pair
-    mg_black += black_bishop_pair
-    eg_white += white_bishop_pair
-    eg_black += black_bishop_pair
+    # King Safety
+    white_king_r, white_king_c = find_king(board_state, True)
+    black_king_r, black_king_c = find_king(board_state, False)
     
-    white_rooks, black_rooks = evaluate_rooks(board_state)
-    mg_white += white_rooks
-    mg_black += black_rooks
-    eg_white += white_rooks
-    eg_black += black_rooks
-    
-    white_king_safety, black_king_safety = evaluate_king_safety(board_state)
-    mg_white += white_king_safety
-    mg_black += black_king_safety
+    if white_king_r is not None:
+        mg_white -= evaluate_open_files_near_king(board_state, white_king_c, True)
+        mg_white -= evaluate_king_zone_attacks(board_state, white_king_r, white_king_c, True)
+        
+    if black_king_r is not None:
+        mg_black -= evaluate_open_files_near_king(board_state, black_king_c, False)
+        mg_black -= evaluate_king_zone_attacks(board_state, black_king_r, black_king_c, False)
     
     if color == Color.WHITE:
         mg_score = mg_white - mg_black
@@ -662,4 +493,3 @@ def get_piece_value_mg(piece: str) -> int:
 
 def get_piece_value_eg(piece: str) -> int:
     return EG_PIECE_VALUES.get(piece, 0)
-

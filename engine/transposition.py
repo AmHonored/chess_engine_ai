@@ -16,9 +16,7 @@ class TranspositionTable:
     def store(self, board_state: List[List[str]], depth: int, score: float, 
               best_move: Optional[Move], flag: int):
         if len(self.table) >= self.max_size:
-            keys_to_remove = list(self.table.keys())[:len(self.table) // 4]
-            for key in keys_to_remove:
-                del self.table[key]
+            self.table.clear()
         
         key = self._board_to_key(board_state)
         existing = self.table.get(key)
