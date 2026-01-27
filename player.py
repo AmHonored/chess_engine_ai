@@ -19,11 +19,17 @@ class Player(BaseAI):
         self.nodes_searched = 0
         self.checkmate_score = 100000
         self.mate_threshold = 99000
-        self.quiescence_depth = 4
+        self.quiescence_depth = 3
         self.null_move_r = 2
         self.max_killer_depth = 64
         self.killer_moves = [[None, None] for _ in range(self.max_killer_depth)]
         self.syzygy_path = None
+        
+        # Search optimization constants
+        self.lmr_threshold = 3  # Start reducing after this many moves
+        self.lmr_depth_threshold = 3  # Only reduce at this depth or higher
+        self.futility_margin = 200  # Futility pruning margin
+        self.reverse_futility_margin = 300  # Reverse futility margin
         self.syzygy_pieces = 6
 
     def get_move(self, board_state: List[List[str]], time_limit: float) -> Optional[Move]:
@@ -46,15 +52,27 @@ class Player(BaseAI):
             return valid_moves[0]
         
         best_move = valid_moves[0]
+        prev_score = 0
         
         depth = 1
         while not self._time_up():
             current_best_move = None
             current_best_score = float('-inf')
-            alpha = float('-inf')
-            beta = float('inf')
+            
+            # Aspiration windows for faster search (not on first iteration)
+            if depth > 2:
+                aspiration_window = 50
+                alpha = prev_score - aspiration_window
+                beta = prev_score + aspiration_window
+            else:
+                alpha = float('-inf')
+                beta = float('inf')
             
             ordered_moves = self._order_moves(board_state, valid_moves, depth)
+            
+            # Try aspiration window search
+            failed_high = False
+            failed_low = False
             
             for move in ordered_moves:
                 if self._time_up():
@@ -62,6 +80,17 @@ class Player(BaseAI):
                 
                 new_board = self.make_move(board_state, move)
                 score = -self._negamax(new_board, depth - 1, -beta, -alpha, False, True)
+                
+                # If we fail high or low, re-search with full window
+                if depth > 2:
+                    if score >= beta:
+                        failed_high = True
+                        beta = float('inf')
+                        score = -self._negamax(new_board, depth - 1, -beta, -alpha, False, True)
+                    elif score <= alpha:
+                        failed_low = True
+                        alpha = float('-inf')
+                        score = -self._negamax(new_board, depth - 1, -beta, -alpha, False, True)
                 
                 if score > current_best_score:
                     current_best_score = score
@@ -72,6 +101,7 @@ class Player(BaseAI):
             if current_best_move is not None and not self._time_up():
                 best_move = current_best_move
                 best_score = current_best_score
+                prev_score = best_score
             
             depth += 1
         
@@ -102,6 +132,15 @@ class Player(BaseAI):
         if depth <= 0:
             return self._quiescence(board_state, self.quiescence_depth, alpha, beta, is_maximizing)
         
+        # Reverse Futility Pruning (Static Null Move Pruning)
+        if (depth <= 3 and 
+            not in_check and 
+            not self._is_endgame(board_state)):
+            static_eval = self.evaluate(board_state) if is_maximizing else -self.evaluate(board_state)
+            if static_eval - self.reverse_futility_margin * depth >= beta:
+                return static_eval
+        
+        # Null Move Pruning
         if (allow_null and 
             depth >= self.null_move_r + 1 and 
             not in_check and
@@ -125,13 +164,38 @@ class Player(BaseAI):
         ordered_moves = self._order_moves(board_state, moves, depth)
         
         best_score = float('-inf')
+        moves_searched = 0
         
         for move in ordered_moves:
             if self._time_up():
                 break
             
             new_board = self.make_move(board_state, move)
-            score = -self._negamax(new_board, depth - 1, -beta, -alpha, not is_maximizing, True)
+            
+            # Late Move Reductions (LMR)
+            to_r, to_c = move.to_pos
+            is_capture = board_state[to_r][to_c] not in ['.', ' ']
+            
+            reduction = 0
+            if (moves_searched >= self.lmr_threshold and 
+                depth >= self.lmr_depth_threshold and
+                not in_check and
+                not is_capture and
+                not move.promotion):
+                reduction = 1
+                if moves_searched >= 6:
+                    reduction = 2
+            
+            # Search with reduction first
+            if reduction > 0:
+                score = -self._negamax(new_board, depth - 1 - reduction, -beta, -alpha, not is_maximizing, True)
+                # If it looks good, re-search at full depth
+                if score > alpha:
+                    score = -self._negamax(new_board, depth - 1, -beta, -alpha, not is_maximizing, True)
+            else:
+                score = -self._negamax(new_board, depth - 1, -beta, -alpha, not is_maximizing, True)
+            
+            moves_searched += 1
             
             if score > self.mate_threshold:
                 score -= 1
@@ -175,6 +239,11 @@ class Player(BaseAI):
         
         alpha = max(alpha, stand_pat)
         
+        # Delta Pruning - skip captures that can't possibly raise alpha
+        delta_margin = 1100  # Queen value + safety margin
+        if stand_pat + delta_margin < alpha:
+            return alpha
+        
         current_color = self.color if is_maximizing else self._opponent_color()
         moves = self.get_all_moves(board_state, current_color)
         
@@ -184,6 +253,15 @@ class Player(BaseAI):
         for move in captures:
             if self._time_up():
                 break
+            
+            # Futility pruning in quiescence - skip bad captures
+            to_r, to_c = move.to_pos
+            target_piece = board_state[to_r][to_c]
+            capture_value = get_piece_value_mg(target_piece)
+            
+            # Skip this capture if even gaining the piece won't raise alpha
+            if stand_pat + capture_value + 200 < alpha:
+                continue
             
             new_board = self.make_move(board_state, move)
             score = -self._quiescence(new_board, depth - 1, -beta, -alpha, not is_maximizing)
